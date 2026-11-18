@@ -31,6 +31,7 @@
       --accent-strong: #2f5646;
       --accent-ink: #fbf9f4;
       --info: #3a5a8c;
+      --hl: #c9822b;
       --danger: #a3402e;
       --warn: #9a6a1c;
       --ok: #3d6b45;
@@ -56,7 +57,7 @@
         --line: #38342d; --line-strong: #4a453c;
         --ink: #ece5d8; --ink-2: #cdc4b5; --muted: #998f80;
         --accent: #8fbfa6; --accent-strong: #a6d0b9; --accent-ink: #1c1a17;
-        --info: #8fb0dc; --danger: #e08a74; --warn: #d9b06a; --ok: #9cc89a; --violet: #c0a3d4;
+        --info: #8fb0dc; --hl: #e3a85a; --danger: #e08a74; --warn: #d9b06a; --ok: #9cc89a; --violet: #c0a3d4;
         --shadow: none; --shadow-lg: 0 18px 48px rgba(0,0,0,.5);
         --topbar: rgba(28,26,23,.92);
         --p-x: #8fc9b8; --p-y: #e6a07c; --p-z: #c9a3d9;
@@ -70,7 +71,7 @@
       --line: #38342d; --line-strong: #4a453c;
       --ink: #ece5d8; --ink-2: #cdc4b5; --muted: #998f80;
       --accent: #8fbfa6; --accent-strong: #a6d0b9; --accent-ink: #1c1a17;
-      --info: #8fb0dc; --danger: #e08a74; --warn: #d9b06a; --ok: #9cc89a; --violet: #c0a3d4;
+      --info: #8fb0dc; --hl: #e3a85a; --danger: #e08a74; --warn: #d9b06a; --ok: #9cc89a; --violet: #c0a3d4;
       --shadow: none; --shadow-lg: 0 18px 48px rgba(0,0,0,.5);
       --topbar: rgba(28,26,23,.92);
       --p-x: #8fc9b8; --p-y: #e6a07c; --p-z: #c9a3d9;
@@ -790,8 +791,8 @@
           <span class="chip"><span class="dot" style="background:#e76f51"></span>Y</span>
           <span class="chip"><span class="dot" style="background:#7b2d8b"></span>Z</span>
           <span class="chip"><span class="dot" style="border:2px solid var(--info)"></span>Selected</span>
-          <span class="chip"><span class="dot" style="background:#f39c12"></span>LC-toggled edge</span>
-          <span class="chip"><span class="dot" style="background:#d1495b"></span>Measured (fading)</span>
+          <span class="chip"><span class="dot" style="background:var(--hl);box-shadow:0 0 4px var(--hl)"></span>LC-toggled edge</span>
+          <span class="chip"><span class="dot" style="border:2px solid var(--ink-2);opacity:.25"></span>Measured (fades out)</span>
         </div>
         <div class="legend" id="legendZX_a" style="display:none">
           <span class="chip"><span class="dot" style="background:#d8f4d8;border:2px solid #1a7a2e"></span>Z-spider, phase a&middot;&pi;/2</span>
@@ -801,12 +802,9 @@
           <span class="chip">L = Z(c&middot;&pi;/2)&thinsp;X(b&middot;&pi;/2)&thinsp;Z(a&middot;&pi;/2)</span>
         </div>
         <div class="legend" id="legendLbl_a" style="display:none">
-          <span class="chip">Nodes uncoloured &mdash; vertex basis shown as text</span>
-          <span class="chip" id="legendLblFormula_a">Label = (w<sup>N</sup><sub>i</sub>, w<sup>C</sup><sub>i</sub>) = (L<sub>i</sub>ZL<sub>i</sub><sup>&dagger;</sup>, L<sub>i</sub>XL<sub>i</sub><sup>&dagger;</sup>) &mdash; Eulerian first</span>
-          <span class="chip">&minus; printed for negative images; + implicit</span>
           <span class="chip"><span class="dot" style="border:2px solid var(--info)"></span>Selected</span>
-          <span class="chip"><span class="dot" style="background:#f39c12"></span>LC-toggled edge</span>
-          <span class="chip"><span class="dot" style="background:#d1495b"></span>Measured (fading)</span>
+          <span class="chip"><span class="dot" style="background:var(--hl);box-shadow:0 0 4px var(--hl)"></span>LC-toggled edge</span>
+          <span class="chip"><span class="dot" style="border:2px solid var(--ink-2);opacity:.25"></span>Measured (fades out)</span>
         </div>
       </details>
 
@@ -1023,8 +1021,8 @@
           <span class="chip"><span class="dot" style="background:#e76f51"></span>Y</span>
           <span class="chip"><span class="dot" style="background:#7b2d8b"></span>Z</span>
           <span class="chip"><span class="dot" style="border:2px solid var(--info)"></span>Selected</span>
-          <span class="chip"><span class="dot" style="background:#f39c12"></span>LC-toggled edge</span>
-          <span class="chip"><span class="dot" style="background:#d1495b"></span>Measured (fading)</span>
+          <span class="chip"><span class="dot" style="background:var(--hl);box-shadow:0 0 4px var(--hl)"></span>LC-toggled edge</span>
+          <span class="chip"><span class="dot" style="border:2px solid var(--ink-2);opacity:.25"></span>Measured (fades out)</span>
         </div>
         <div class="legend" id="legendZX_b" style="display:none">
           <span class="chip"><span class="dot" style="background:#d8f4d8;border:2px solid #1a7a2e"></span>Z-spider, phase a&middot;&pi;/2</span>
@@ -1034,12 +1032,9 @@
           <span class="chip">L = Z(c&middot;&pi;/2)&thinsp;X(b&middot;&pi;/2)&thinsp;Z(a&middot;&pi;/2)</span>
         </div>
         <div class="legend" id="legendLbl_b" style="display:none">
-          <span class="chip">Nodes uncoloured &mdash; vertex basis shown as text</span>
-          <span class="chip" id="legendLblFormula_b">Label = (w<sup>N</sup><sub>i</sub>, w<sup>C</sup><sub>i</sub>) = (L<sub>i</sub>ZL<sub>i</sub><sup>&dagger;</sup>, L<sub>i</sub>XL<sub>i</sub><sup>&dagger;</sup>) &mdash; Eulerian first</span>
-          <span class="chip">&minus; printed for negative images; + implicit</span>
           <span class="chip"><span class="dot" style="border:2px solid var(--info)"></span>Selected</span>
-          <span class="chip"><span class="dot" style="background:#f39c12"></span>LC-toggled edge</span>
-          <span class="chip"><span class="dot" style="background:#d1495b"></span>Measured (fading)</span>
+          <span class="chip"><span class="dot" style="background:var(--hl);box-shadow:0 0 4px var(--hl)"></span>LC-toggled edge</span>
+          <span class="chip"><span class="dot" style="border:2px solid var(--ink-2);opacity:.25"></span>Measured (fades out)</span>
         </div>
       </details>
 
@@ -4415,18 +4410,10 @@ function _syncViewMode() {
     if (zx)  zx.style.display  = (zxMode    && !graphOnly) ? '' : 'none';
     if (lbl) lbl.style.display = (labelMode && !graphOnly && !cliffordMode) ? '' : 'none';
     const bar = dualBasis ? '<span style="text-decoration:overline">w</span>' : 'w';
-    const dag = dualBasis ? ['L<sub>i</sub><sup>&dagger;</sup>ZL<sub>i</sub>',
-                             'L<sub>i</sub><sup>&dagger;</sup>XL<sub>i</sub>']
-                          : ['L<sub>i</sub>ZL<sub>i</sub><sup>&dagger;</sup>',
-                             'L<sub>i</sub>XL<sub>i</sub><sup>&dagger;</sup>'];
     const stdC = document.getElementById(`legendStdC_${s}`);
     const stdN = document.getElementById(`legendStdN_${s}`);
     if (stdC) stdC.innerHTML = `Outer ring = Supplementary ${bar}<sup>C</sup>`;
     if (stdN) stdN.innerHTML = `Inner core = Eulerian ${bar}<sup>N</sup>`;
-    const lf = document.getElementById(`legendLblFormula_${s}`);
-    if (lf) lf.innerHTML =
-      `Label = (${bar}<sup>N</sup><sub>i</sub>, ${bar}<sup>C</sup><sub>i</sub>)`
-      + ` = (${dag[0]}, ${dag[1]}) &mdash; Eulerian first`;
   }
   graphA.draw();
   graphB.draw();

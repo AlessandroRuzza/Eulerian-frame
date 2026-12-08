@@ -1,0 +1,318 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{siunitx}
+\usepackage[hidelinks]{hyperref}
+\usepackage{xcolor}
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\N}{N}
+
+\title{Eulerian-frame simulator: changes of 08/12/2026\\[2pt]
+\large branch \code{perf/fast-core}, on top of \code{1fd2126}}
+\date{8 December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This report describes the changes made to the in-place graph-state simulator
+in one working session.  We added application workloads for MBQC and
+all-photonic repeaters, moved the core into a header-only C++ library with a
+hybrid sparse/bitset adjacency, and introduced a new set of update rules
+(\code{rules="lean"}) for CZ gates and $X$ measurements.  On the new workloads
+the default backend is $1.8\times$ to $660\times$ faster than the build at the
+start of the session, and the gain grows with system size.  The previous rules
+remain available as \code{rules="classic"} and are still used by the web app
+and by the paper's benchmark.  All new paths are checked against a
+state-vector simulator.
+\end{abstract}
+
+\section{Summary}
+
+Our contributions are threefold.
+\begin{enumerate}
+\item \textbf{Workloads} (\code{benchmarks/workloads.py}): six seeded op streams
+  covering Clifford MBQC on 2D and 3D clusters, fault-tolerant MBQC on the RHG
+  lattice, and all-photonic repeater chains, with a checksum of the final state
+  so that backends can be compared.
+\item \textbf{Representation} (\code{eulsim/\_eulcore.hpp}): each adjacency row is
+  stored either as a sorted vector or as a bitset, chosen per row from its degree.
+  Local complementation becomes a word-wise XOR on dense rows.
+\item \textbf{Algorithms} (\code{rules="lean"}): a linear CZ rule that needs no local
+  complementation when one endpoint is $Z$-aligned, and $X$ measurements done as a
+  single one-pass pivot.
+\end{enumerate}
+
+Nothing has been merged yet: at the start of the session \code{perf/fast-core} pointed to the
+same commit as \code{main}, so no rebase was needed.
+
+\section{Workloads}
+
+All workloads are generated up front as a list of records
+(\code{cz}, \code{measure}, \code{gate}), so timings do not include random
+number generation.  Measured qubits are reset to $\lvert + \rangle$ and reused,
+which keeps the register size fixed while streaming.
+
+\begin{description}
+\item[\code{cluster2d(W,H)}] A $W\times H$ cluster built with CZs, then measured
+  column by column in random Pauli bases.
+\item[\code{stream2d(W,L)}] The same computation streamed on $2W$ qubits: one
+  column is entangled while the previous one is measured.  The measurements are
+  mostly $X$/$Y$, so the frontier stays entangled across all $W$ wires.
+\item[\code{rhg(L,T,pz)}] The Raussendorf--Harrington--Goyal lattice, streamed layer
+  by layer along $z$.  Every qubit is measured in $X$, except a fraction
+  $p_z=0.02$ measured in $Z$ (erasures).  The surviving layer is a surface-code
+  state, so it should stay sparse (area law).
+\item[\code{cubic3d(L,T)}] A simple cubic cluster streamed the same way, with 5\% $Z$.
+  Here an $X$ layer acts like an $H$ plus CZ layer, so the live layer becomes
+  close to volume-law entangled.  This is a stress test.
+\item[\code{repeater(N,m,p)}] An all-photonic repeater chain (Azuma et al.).  It has
+  $N$ repeater graph states, each a $K_{2m}$ core with one leaf per core qubit.
+  Neighbouring arms are joined by Bell measurements that succeed with probability
+  $p=0.6$; a failure is modelled as $Z$ on both photons.  Then, on each node, one
+  core qubit per side is measured in $X$ and all other core qubits in $Z$.
+\item[\code{emitter(N,m)}] As \code{repeater}, but each repeater graph state is grown
+  around one emitter qubit.  The emitter is a high-degree hub that is measured out
+  at the end.
+\end{description}
+
+Backends: \code{batch} (the whole stream in one \code{CoreSim.run} call),
+\code{core} and \code{classic} (one Python call per op on \code{CoreSim}),
+\code{py} and \code{pyclassic} (\code{EulerSim}), and \code{ref} (the compiled core
+from the start of the session).  Checksums are compared within each rule set.
+
+\section{Representation changes}
+
+The core is now the header-only file \code{eulsim/\_eulcore.hpp}
+(\code{namespace eul}).  The Cython module \code{\_core.pyx} only checks inputs
+and fills the rule tables from \code{frames.py} at import.
+
+\paragraph{Frames.}  Unchanged: each vertex has one byte, $6w^C+w^N$, one of
+the 24 valid pair codes.  The rule tables (\code{RV\_CENTER}, \code{RV\_NEIGH},
+\code{LC\_CENTER}, \code{LC\_NEIGH}, \code{ZFOLD}, \code{XFOLD}, \code{IPROD},
+\code{LGATE}, \ldots) are flat arrays indexed by the code.
+
+\paragraph{Hybrid adjacency rows.}  Let $n$ be the number of qubits and
+$W=\lceil n/64\rceil$ the number of 64-bit words in a bitset row.  The row of
+vertex $u$ is
+\begin{itemize}
+\item a \emph{sorted vector} by default;
+\item a \emph{bitset} once $\deg u \cdot \mathit{on\_div} > 64W$ and
+  $\deg u \ge \mathit{min\_dense}$;
+\item a sorted vector again once $\deg u \cdot \mathit{off\_div} < 64W$.
+\end{itemize}
+The default policy is $(\mathit{on\_div},\mathit{off\_div},\mathit{min\_dense})=(128,512,4)$,
+chosen by a sweep over all workloads.  With these values a bitset row never uses
+more than $4\times$ the memory of the sorted row, and the gap between the two
+thresholds stops rows from switching back and forth.  The policy can be changed
+with \code{\_core.set\_policy}.
+
+During local complementation at $v$, each neighbour row $u$ is updated with
+\code{xor\_row}.  If $u$ is dense this is a word-wise XOR,
+$O(n/64)$, with $v$'s row as the mask; otherwise it is a sorted merge,
+$O(\deg u+\deg v)$.
+
+\paragraph{Batch interface.}  \code{CoreSim.run(prog)} takes a flat
+\code{int32} buffer of 4-int records \code{(op,a,b,c)}.  The ops are
+0~\code{cz}, 1~\code{measure}, 2~\code{reframe}, 3~gate (H S SDG X Y Z) and
+4~toggle.  Records are checked one by one.  On a bad record, \code{run} stops
+and returns that record's index; records before it have already been applied.
+Running a stream through \code{run} removes the per-call cost of Python,
+which is about 40\,ns per op.
+
+\section{Algorithmic changes: the lean rule set}
+
+\subsection{Linear CZ rule}
+
+Let $b$ be $Z$-aligned ($w^N_b\in\{2,5\}$, i.e.\ \code{code\%6} in $\{2,5\}$), and let
+$Q=L_a^\dagger Z_a L_a=\pm P$ with $P\in\{X,Y,Z\}$.  Then
+\[
+  \mathrm{CZ}_{ab}
+  = Q_a^{[s<0]}\,\bigl(\lvert0\rangle\langle0\rvert_b+\lvert1\rangle\langle1\rvert_b\,Q_a\bigr).
+\]
+On the graph state we use the stabilizer identities
+$X_a\lvert G\rangle=Z_{\N(a)}\lvert G\rangle$ and
+$Y_a\lvert G\rangle=-i\,Z_aZ_{\N(a)}\lvert G\rangle$.  With these, the controlled
+Pauli becomes:
+\begin{itemize}
+\item edge toggles between $b$ and a target set $T$, where $T=\{a\}$ for $P=Z$,
+  $T=\N(a)\setminus\{b\}$ for $P=X$, and $T=\N[a]\setminus\{b\}$ for $P=Y$;
+\item a diagonal phase $\mathrm{diag}(1,c)$ on $b$, with $c=i^{\varphi}$.
+\end{itemize}
+The exponent is
+$\varphi=2\sigma+2\,[b\in\N(a)]+3\,[P=Y]$.  It is absorbed into $b$'s frame with
+\code{RV\_NEIGH} for $\varphi=1$, \code{ZFOLD} for $\varphi=2$, and \code{LC\_NEIGH}
+for $\varphi=3$.  If $w^N_b=5$, the factor $Q_a$ is folded into $a$'s frame:
+\code{XFOLD} unless $P=Z$, then \code{ZFOLD} unless $P=X$.
+
+The cost is $O(\deg a)$ edge toggles and no local complementation.  The C++
+\code{cz} picks a case in this order:
+\begin{enumerate}
+\item If $j$ is $Z$-aligned, apply \code{cz\_onto(i,j)}.
+\item Else, if $i$ is $Z$-aligned, apply \code{cz\_onto(j,i)}.
+\item Else, if either vertex has $w^C$ off the $Z$ axis, apply one \code{lc\_step}
+  at whichever of the two has the lower degree (ties go to $i$), then use the rule
+  onto it.
+\item Otherwise fall back to the classic $Z$-alignment, counted in
+  \code{n\_degenerate}, and then apply the rule.
+\end{enumerate}
+A Python reference implementation is \code{EulerSim.\_cz\_onto}.
+
+\subsection{$X$ measurement as one pivot}
+
+In the classic rules, measuring $v$ in $X$ with a chosen neighbour $b$ leaves
+$\tau_v\tau_b(G)-v=\tau_b(\mathrm{pivot}_{vb}(G)-v)$, where $\tau$ is local
+complementation.  The lean rule applies one more $R_b$ afterwards, which removes
+the remaining $\tau_b$.  The graph is then $\mathrm{pivot}_{vb}(G)-v$, computed in
+a single pass.  With $A=\N(v)\setminus\{b\}$ and $B=\N(b)\setminus\{v\}$:
+\begin{align*}
+  u\in A\setminus B &: \ \N(u)\mathrel{\triangle}= B\cup\{b,v\},\\
+  u\in B\setminus A &: \ \N(u)\mathrel{\triangle}= A\cup\{b\},\\
+  u\in A\cap B      &: \ \N(u)\mathrel{\triangle}= (A\mathbin{\triangle}B)\cup\{v\},\\
+  \N(b) &\leftarrow A .
+\end{align*}
+The frame corrections are fixed for each class:
+\begin{itemize}
+\item $b$: \code{rvc}, \code{rvn}, [\code{zf}], \code{rvc};
+\item $A\setminus B$: \code{rvn}, [\code{zf}], \code{rvn};
+\item $B\setminus A$: \code{rvn}, \code{rvn}, [\code{zf}];
+\item $A\cap B$: \code{rvn}, \code{rvn}.
+\end{itemize}
+Bracketed steps are applied depending on the outcome sign.  The pivot neighbour
+is the lowest-degree neighbour (\code{min\_neighbor}).  If $v$ has no neighbours,
+the measurement only updates the frame.
+
+\subsection{Rule sets}
+
+The lean and classic rules give the same physical state, but different
+(equivalent) graph and frame representations.  For that reason the old rules are
+kept:
+\begin{itemize}
+\item \code{EulerSim}/\code{CoreSim(\ldots, rules="lean")} is the default.
+\item \code{rules="classic"} reproduces \code{gates.apply\_cz} and
+  \code{graph\_ops.do\_measure} exactly.  The web app and
+  \code{benchmarks/bench\_frames.py} use it (the latter via \code{ClassicEulerSim}),
+  so the paper's numbers and the \code{--selftest} comparison are unchanged.
+\end{itemize}
+
+\section{Results}
+
+The timings below were taken on 08/12/2026, on the same machine (WSL2, x86\_64,
+\code{-O3 -mpopcnt}).  The \code{ref} column comes from a single
+repetition; the \code{classic}, \code{core} and \code{batch} columns are the best
+of three repetitions.  All are in ns per op.  Every run passed its checksum check.
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{llrrrrrr}
+\toprule
+workload & size & ops & ref & classic & core (lean) & batch (lean) & ref/batch\\
+\midrule
+cluster2d & $128\times128$ & 48\,896 & 272 & 179 & 206 & 151 & $1.8\times$\\
+stream2d  & $W{=}16$       & 94\,015 & 448 & 144 & 200 & 141 & $3.2\times$\\
+stream2d  & $W{=}64$       & 95\,563 & 2\,904 & 249 & 311 & 247 & $12\times$\\
+stream2d  & $W{=}256$      & 76\,955 & 27\,197 & 688 & 693 & 622 & $44\times$\\
+rhg       & $L{=}4$        & 34\,564 & 646 & 163 & 170 & 110 & $5.9\times$\\
+rhg       & $L{=}8$        & 31\,881 & 1\,552 & 218 & 203 & 140 & $11\times$\\
+rhg       & $L{=}16$       & 30\,022 & 3\,781 & 435 & 245 & 188 & $20\times$\\
+cubic3d   & $8^2$          & 48\,112 & 4\,473 & 250 & 274 & 212 & $21\times$\\
+cubic3d   & $16^2$         & 50\,080 & 68\,016 & 949 & 634 & 565 & $120\times$\\
+cubic3d   & $32^2$         & 50\,368 & 1\,068\,750 & 6\,034 & 1\,695 & 1\,611 & $663\times$\\
+repeater  & $N{=}64,m{=}8$   & 11\,588 & 433 & 177 & 149 & 79 & $5.5\times$\\
+repeater  & $N{=}16,m{=}32$  & 36\,125 & 938 & 165 & 100 & 49 & $19\times$\\
+repeater  & $N{=}4,m{=}128$  & 134\,048 & 2\,518 & 160 & 80 & 37 & $68\times$\\
+emitter   & $N{=}64,m{=}8$   & 13\,724 & 375 & 168 & 143 & 71 & $5.3\times$\\
+emitter   & $N{=}16,m{=}32$  & 38\,180 & 867 & 175 & 105 & 48 & $18\times$\\
+emitter   & $N{=}4,m{=}128$  & 136\,121 & 2\,993 & 155 & 84 & 38 & $79\times$\\
+\bottomrule
+\end{tabular}
+\caption{Cost per op.  \emph{ref}: the compiled core at the start of the session.
+\emph{classic}: the new representation with the classic rules.
+\emph{core}/\emph{batch}: the new representation with the lean rules, called per op
+or through \code{run}.}
+\end{table}
+
+\paragraph{Observations.}
+\begin{itemize}
+\item \textbf{Scaling.}  With the old core, the cost per op grew with the system size
+  on every workload except cluster2d.  For example, on repeater it rose from 433 to
+  2\,518\,ns as $m$ went from 8 to 128.  With the lean rules it is flat or falling
+  on repeaters, emitters and RHG (188\,ns at $L=16$).  These are exactly the
+  area-law workloads.
+\item \textbf{Where the gain comes from.}  Comparing \emph{classic} with \emph{ref}
+  isolates the representation (bitset rows and the C++ core).  Comparing
+  \emph{classic} with \emph{core} isolates the new rules.  The new rules alone give
+  $3.6\times$ on cubic3d $32^2$, $1.8\times$ on rhg $L=16$, and $2\times$ on
+  repeater $m=128$ (\emph{classic} vs \emph{core}; $4\times$ when both go through
+  \code{run}).
+\item \textbf{Volume-law limit.}  stream2d and cubic3d $32^2$ keep the live layer
+  close to volume-law entangled, so rows are dense.  There the cost is dominated by
+  $O(n/64)$ XORs, and further gains would need a different state representation.
+  Neither is a fault-tolerant MBQC pattern.
+\end{itemize}
+
+\section{Validation and hardening}
+
+\paragraph{Tests.}  398 tests pass.  The new tests are:
+\begin{itemize}
+\item \code{tests/test\_stream\_physics.py}: random streams of 120 ops (CZs, gates, reframes,
+  measurements) on 2--7 qubits, under both rule sets, for both \code{EulerSim} and
+  \code{CoreSim} (40 seeds each).  After every step the state is compared, up to
+  global phase, with a NumPy state-vector simulation.  As a check of the test itself,
+  we injected two bugs into the frame updates; it caught both.
+\item \code{tests/test\_core.py}:
+  \begin{itemize}
+  \item \code{CoreSim} must match \code{EulerSim} op by op under both rule sets and
+    under three adjacency policies (default, always dense, never dense);
+  \item \code{run} must give the same result as per-op calls;
+  \item invalid input must be rejected.
+  \end{itemize}
+\end{itemize}
+
+\paragraph{Review fixes.}  A code review of the diff found several problems, and we fixed
+them.  Some were also present in the old build.
+\begin{itemize}
+\item \textbf{Invalid input reached memory unchecked.}  The constructor now checks
+  adjacency length, ranges, self-loops and symmetry.  Frame codes are checked
+  everywhere they enter: the constructor, the \code{f} setter, \code{set\_frame},
+  \code{add\_vertex} and \code{apply\_local} tables.  Before, an invalid code was
+  stored as-is and later table reads went out of range.  Every vertex index is
+  bounds-checked (\code{IndexError}), and \code{set\_row} requires strictly
+  increasing ids that are in range and different from the row's own vertex.
+\item \code{cz(i,i)}, \code{toggle\_edge(i,i)} and a measurement axis outside
+  $0..2$ now raise.
+\item \code{set\_policy} requires $1\le\mathit{on\_div}\le\mathit{off\_div}$ and
+  $\mathit{min\_dense}\ge1$, so rows cannot switch representation on every update.
+\item The op counters and \code{run}'s record count are now 64-bit.
+\item There are MSVC fallbacks for popcount and count-trailing-zeros.
+\item The edge removals in \code{measure\_pivot} are guarded.
+\end{itemize}
+The checks are done on C integers, so per-call timings are the same as before
+them.
+
+\section{Files changed}
+
+\begin{tabular}{ll}
+\code{eulsim/\_eulcore.hpp} & new: C++ core (graph, rules, batch interpreter)\\
+\code{eulsim/\_core.pyx} & rewritten: thin validated wrapper, \code{run}, \code{set\_policy}\\
+\code{eulsim/sim.py} & \code{rules=} option, \code{\_cz\_onto}, lean \code{cz}/\code{measure}\\
+\code{setup\_core.py} & header include/dependency, \code{-mpopcnt} on x86\_64\\
+\code{benchmarks/workloads.py} & new: MBQC and repeater workloads\\
+\code{benchmarks/bench\_frames.py} & pinned to \code{rules="classic"}\\
+\code{tests/test\_core.py} & rule-set/policy parametrisation, \code{run}, rejection tests\\
+\code{tests/test\_stream\_physics.py} & new: state-vector cross-check\\
+\end{tabular}
+
+\section{Open points}
+\begin{itemize}
+\item The compiler flags in \code{setup\_core.py} are for GCC/Clang only; an MSVC
+  build has not been tried.
+\item Lean and classic runs produce different graphs for the same state.  Any
+  consumer that compares graphs, rather than states, must use the same rule set on
+  both sides.
+\item For volume-law workloads, the next step would be a different representation,
+  such as a stabilizer tableau for the dense part.
+\end{itemize}
+
+\end{document}

@@ -187,8 +187,16 @@ def gen_ops(rng: Random, n: int, count: int, kind: str | None = None) -> list:
     return ops
 
 
+class ClassicEulerSim(EulerSim):
+    """EulerSim on the classic rules (the functional core's algorithms), so the
+    comparison with the VOP baselines stays a comparison of representations."""
+
+    def __init__(self, adj: list[set], pair_codes: list[int]):
+        super().__init__(adj, pair_codes, rules="classic")
+
+
 SIM_CLASSES = {"clifford": CliffordSim, "cliffordlut": CliffordLUTSim,
-               "cliffordid": CliffordIDSim, "euler": EulerSim}
+               "cliffordid": CliffordIDSim, "euler": ClassicEulerSim}
 _GATE_ARG = {"clifford": GATE_U8, "cliffordlut": None, "cliffordid": LID, "euler": LGATE}
 
 
